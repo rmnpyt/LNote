@@ -1,0 +1,173 @@
+# Local development stack for LangNote.
+#
+# Build context is the REPO ROOT (..//..) so each service image can COPY libs/common.
+# Run from the repo root:  docker compose -f infra/docker/docker-compose.yml up --build
+#
+# A single Postgres container hosts one database per service (see init-multiple-dbs.sh).
+# This keeps local dev light; in production each service would own a separate instance.
+#
+# Traffic topology
+# ─────────────────
+# Browser → gateway-service:8000 → {auth,user,notebook,note,ai}-service
+#
+# The gateway is the single host-exposed entry point for the API.  Downstream service
+# ports are NOT published to the host in this compose file; they are reachable only on
+# the internal Docker network ("langnote_net").  The frontend and Postgres keep their
+# own published ports for direct dev access.
+
+name: langnote
+
+networks:
+  langnote_net:
+    driver: bridge
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    networks:
+      - langnote_net
+    environment:
+      POSTGRES_USER: langnote
+      POSTGRES_PASSWORD: langnote
+      POSTGRES_DB: langnote
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./init-multiple-dbs.sh:/docker-entrypoint-initdb.d/init-multiple-dbs.sh:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U langnote"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  auth-service:
+    build:
+      context: ../..
+      dockerfile: services/auth-service/Dockerfile
+    networks:
+      - langnote_net
+    environment:
+      AUTH_DATABASE_URL: postgresql+asyncpg://langnote:langnote@postgres:5432/auth_db
+      AUTH_USER_SERVICE_URL: http://user-service:8002
+      AUTH_PRIVATE_KEY_PATH: /keys/private.pem
+      AUTH_PUBLIC_KEY_PATH: /keys/public.pem
+    volumes:
+      - authkeys:/keys
+    # Port is NOT published to the host; only the gateway reaches this service.
+    expose:
+      - "8001"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    command: >
+      sh -c "alembic upgrade head &&
+             uvicorn app.main:app --host 0.0.0.0 --port 8001"
+
+  user-service:
+    build:
+      context: ../..
+      dockerfile: services/user-service/Dockerfile
+    networks:
+      - langnote_net
+    environment:
+      USER_DATABASE_URL: postgresql+asyncpg://langnote:langnote@postgres:5432/user_db
+      USER_AUTH_JWKS_URL: http://auth-service:8001/.well-known/jwks.json
+    expose:
+      - "8002"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    command: >
+      sh -c "alembic upgrade head &&
+             uvicorn app.main:app --host 0.0.0.0 --port 8002"
+
+  notebook-service:
+    build:
+      context: ../..
+      dockerfile: services/notebook-service/Dockerfile
+    networks:
+      - langnote_net
+    environment:
+      NOTEBOOK_DATABASE_URL: postgresql+asyncpg://langnote:langnote@postgres:5432/notebook_db
+      NOTEBOOK_AUTH_JWKS_URL: http://auth-service:8001/.well-known/jwks.json
+    expose:
+      - "8003"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    command: >
+      sh -c "alembic upgrade head &&
+             uvicorn app.main:app --host 0.0.0.0 --port 8003"
+
+  note-service:
+    build:
+      context: ../..
+      dockerfile: services/note-service/Dockerfile
+    networks:
+      - langnote_net
+    environment:
+      NOTE_DATABASE_URL: postgresql+asyncpg://langnote:langnote@postgres:5432/note_db
+      NOTE_AUTH_JWKS_URL: http://auth-service:8001/.well-known/jwks.json
+    expose:
+      - "8004"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    command: >
+      sh -c "alembic upgrade head &&
+             uvicorn app.main:app --host 0.0.0.0 --port 8004"
+
+  ai-service:
+    build:
+      context: ../..
+      dockerfile: services/ai-service/Dockerfile
+    networks:
+      - langnote_net
+    environment:
+      AI_AUTH_JWKS_URL: http://auth-service:8001/.well-known/jwks.json
+      AI_NOTE_SERVICE_URL: http://note-service:8004
+    expose:
+      - "8005"
+    depends_on:
+      - auth-service
+
+  gateway-service:
+    build:
+      context: ../..
+      dockerfile: services/gateway-service/Dockerfile
+    networks:
+      - langnote_net
+    environment:
+      GATEWAY_AUTH_SERVICE_URL: http://auth-service:8001
+      GATEWAY_USER_SERVICE_URL: http://user-service:8002
+      GATEWAY_NOTEBOOK_SERVICE_URL: http://notebook-service:8003
+      GATEWAY_NOTE_SERVICE_URL: http://note-service:8004
+      GATEWAY_AI_SERVICE_URL: http://ai-service:8005
+      GATEWAY_CORS_ORIGINS: '["http://localhost:3000"]'
+    ports:
+      - "8000:8000"
+    depends_on:
+      - auth-service
+      - user-service
+      - notebook-service
+      - note-service
+      - ai-service
+
+  frontend:
+    build:
+      context: ../../frontend
+      dockerfile: Dockerfile
+    networks:
+      - langnote_net
+    environment:
+      # All API traffic goes through the gateway on port 8000.
+      NEXT_PUBLIC_GATEWAY_URL: http://localhost:8000
+    ports:
+      - "3000:3000"
+    depends_on:
+      - gateway-service
+
+volumes:
+  pgdata:
+  authkeys:

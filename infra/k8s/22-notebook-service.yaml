@@ -1,0 +1,46 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: notebook-service
+  namespace: langnote
+spec:
+  replicas: 2
+  selector:
+    matchLabels: { app: notebook-service }
+  template:
+    metadata:
+      labels: { app: notebook-service }
+    spec:
+      containers:
+        - name: notebook-service
+          image: langnote/notebook-service:latest
+          imagePullPolicy: IfNotPresent
+          ports:
+            - containerPort: 8003
+          env:
+            - name: NOTEBOOK_DATABASE_URL
+              value: postgresql+asyncpg://langnote:langnote@postgres:5432/notebook_db
+            - name: NOTEBOOK_AUTH_JWKS_URL
+              value: http://auth-service:8001/.well-known/jwks.json
+          readinessProbe:
+            httpGet: { path: /health, port: 8003 }
+            initialDelaySeconds: 5
+            periodSeconds: 10
+          livenessProbe:
+            httpGet: { path: /health, port: 8003 }
+            initialDelaySeconds: 10
+            periodSeconds: 20
+          resources:
+            requests: { cpu: 50m, memory: 128Mi }
+            limits: { cpu: 500m, memory: 256Mi }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: notebook-service
+  namespace: langnote
+spec:
+  selector: { app: notebook-service }
+  ports:
+    - port: 8003
+      targetPort: 8003

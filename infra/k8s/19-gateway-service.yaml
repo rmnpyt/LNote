@@ -1,0 +1,63 @@
+# gateway-service is the single external entry point for all API traffic.
+# It reverse-proxies requests to the appropriate downstream service based on
+# the URL path prefix.  Downstream services are not exposed outside the cluster.
+#
+# Expose this Deployment via a LoadBalancer or Ingress in production; in local
+# kind/minikube environments a NodePort is sufficient.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: gateway-service
+  namespace: langnote
+spec:
+  replicas: 2
+  selector:
+    matchLabels: { app: gateway-service }
+  template:
+    metadata:
+      labels: { app: gateway-service }
+    spec:
+      containers:
+        - name: gateway-service
+          image: langnote/gateway-service:latest
+          imagePullPolicy: IfNotPresent
+          ports:
+            - containerPort: 8000
+          env:
+            - name: GATEWAY_AUTH_SERVICE_URL
+              value: http://auth-service:8001
+            - name: GATEWAY_USER_SERVICE_URL
+              value: http://user-service:8002
+            - name: GATEWAY_NOTEBOOK_SERVICE_URL
+              value: http://notebook-service:8003
+            - name: GATEWAY_NOTE_SERVICE_URL
+              value: http://note-service:8004
+            - name: GATEWAY_AI_SERVICE_URL
+              value: http://ai-service:8005
+            - name: GATEWAY_CORS_ORIGINS
+              value: '["https://your-frontend-domain.example.com"]'
+          readinessProbe:
+            httpGet: { path: /health, port: 8000 }
+            initialDelaySeconds: 5
+            periodSeconds: 10
+          livenessProbe:
+            httpGet: { path: /health, port: 8000 }
+            initialDelaySeconds: 10
+            periodSeconds: 20
+          resources:
+            requests: { cpu: 50m, memory: 64Mi }
+            limits: { cpu: 500m, memory: 128Mi }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: gateway-service
+  namespace: langnote
+spec:
+  # Change to LoadBalancer or configure an Ingress for production.
+  type: NodePort
+  selector: { app: gateway-service }
+  ports:
+    - port: 8000
+      targetPort: 8000
+      nodePort: 30800

@@ -1,0 +1,59 @@
+# Single Postgres for the cluster demo. In production each service gets its own
+# managed instance (e.g. RDS) — see docs/ROADMAP.md.
+apiVersion: v1
+kind: Secret
+metadata:
+  name: postgres-credentials
+  namespace: langnote
+type: Opaque
+stringData:
+  POSTGRES_USER: langnote
+  POSTGRES_PASSWORD: langnote
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: postgres
+  namespace: langnote
+spec:
+  serviceName: postgres
+  replicas: 1
+  selector:
+    matchLabels: { app: postgres }
+  template:
+    metadata:
+      labels: { app: postgres }
+    spec:
+      containers:
+        - name: postgres
+          image: postgres:16-alpine
+          envFrom:
+            - secretRef: { name: postgres-credentials }
+          env:
+            - name: POSTGRES_DB
+              value: langnote
+          ports:
+            - containerPort: 5432
+          volumeMounts:
+            - name: data
+              mountPath: /var/lib/postgresql/data
+          readinessProbe:
+            exec: { command: ["pg_isready", "-U", "langnote"] }
+            initialDelaySeconds: 5
+            periodSeconds: 5
+  volumeClaimTemplates:
+    - metadata: { name: data }
+      spec:
+        accessModes: ["ReadWriteOnce"]
+        resources: { requests: { storage: 1Gi } }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: postgres
+  namespace: langnote
+spec:
+  selector: { app: postgres }
+  ports:
+    - port: 5432
+      targetPort: 5432
