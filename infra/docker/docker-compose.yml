@@ -144,7 +144,7 @@ services:
       GATEWAY_NOTEBOOK_SERVICE_URL: http://notebook-service:8003
       GATEWAY_NOTE_SERVICE_URL: http://note-service:8004
       GATEWAY_AI_SERVICE_URL: http://ai-service:8005
-      GATEWAY_CORS_ORIGINS: '["http://localhost:3000"]'
+      GATEWAY_CORS_ORIGINS: '${GATEWAY_CORS_ORIGINS}'
     ports:
       - "8000:8000"
     depends_on:
@@ -158,11 +158,13 @@ services:
     build:
       context: ../../frontend
       dockerfile: Dockerfile
+      args:
+        NEXT_PUBLIC_GATEWAY_URL: ${NEXT_PUBLIC_GATEWAY_URL}
     networks:
       - langnote_net
     environment:
       # All API traffic goes through the gateway on port 8000.
-      NEXT_PUBLIC_GATEWAY_URL: http://localhost:8000
+      NEXT_PUBLIC_GATEWAY_URL: ${NEXT_PUBLIC_GATEWAY_URL}
     ports:
       - "3000:3000"
     depends_on:
